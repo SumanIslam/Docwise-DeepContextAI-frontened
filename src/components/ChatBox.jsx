@@ -7,20 +7,24 @@ import remarkGfm from 'remark-gfm';
 const API = 'http://127.0.0.1:8000';
 const apif = (path, opts = {}) => fetch(API + path, opts).then((r) => r.json());
 
-// ── helpers ──────────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
 function fmtSize(b) {
-	if (!b) return '';
-	if (b < 1024) return b + ' B';
-	if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
-	return (b / 1048576).toFixed(1) + ' MB';
+	// FIX #6: always coerce to number first
+	const n = Number(b);
+	if (!n || isNaN(n)) return '';
+	if (n < 1024) return n + ' B';
+	if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+	return (n / 1048576).toFixed(1) + ' MB';
 }
-// FIX #9: robust date formatter — handles both ISO strings AND raw sqlite timestamps
+
+// FIX #6: date formatter — backend now sends proper ISO-8601 with Z suffix
 function fmtDate(raw) {
 	if (!raw) return '';
 	try {
-		// sqlite stores "2025-05-28 14:32:00", JS needs "T" separator
-		const iso = String(raw).replace(' ', 'T');
-		const d = new Date(iso);
+		// Handle both "2025-05-28T14:32:00Z" (new) and "2025-05-28 14:32:00" (legacy)
+		const iso = String(raw).trim().replace(' ', 'T');
+		const normalized = iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z';
+		const d = new Date(normalized);
 		if (isNaN(d.getTime())) return '';
 		return d.toLocaleDateString(undefined, {
 			month: 'short',
@@ -31,41 +35,29 @@ function fmtDate(raw) {
 		return '';
 	}
 }
-function fmtTime(raw) {
-	if (!raw) return '';
-	try {
-		const iso = String(raw).replace(' ', 'T');
-		const d = new Date(iso);
-		if (isNaN(d.getTime())) return '';
-		return d.toLocaleTimeString(undefined, {
-			hour: '2-digit',
-			minute: '2-digit',
-		});
-	} catch {
-		return '';
-	}
-}
+
 function copyText(text) {
-	if (navigator.clipboard) navigator.clipboard.writeText(text);
-	else {
-		const t = document.createElement('textarea');
-		t.value = text;
-		document.body.appendChild(t);
-		t.select();
-		document.execCommand('copy');
-		document.body.removeChild(t);
+	if (navigator.clipboard) {
+		navigator.clipboard.writeText(text);
+		return;
 	}
+	const t = document.createElement('textarea');
+	t.value = text;
+	document.body.appendChild(t);
+	t.select();
+	document.execCommand('copy');
+	document.body.removeChild(t);
 }
 
-// ── SVG icon set (Claude-style) ──────────────────────────────────────────────
-function IconCopy({ size = 14, color = 'currentColor' }) {
+// ── SVG Icons ─────────────────────────────────────────────────────────────────
+function IconCopy({ size = 14 }) {
 	return (
 		<svg
 			width={size}
 			height={size}
 			viewBox='0 0 24 24'
 			fill='none'
-			stroke={color}
+			stroke='currentColor'
 			strokeWidth='2'
 			strokeLinecap='round'
 			strokeLinejoin='round'
@@ -91,14 +83,14 @@ function IconCheck({ size = 14, color = '#10b981' }) {
 		</svg>
 	);
 }
-function IconEdit({ size = 14, color = 'currentColor' }) {
+function IconEdit({ size = 14 }) {
 	return (
 		<svg
 			width={size}
 			height={size}
 			viewBox='0 0 24 24'
 			fill='none'
-			stroke={color}
+			stroke='currentColor'
 			strokeWidth='2'
 			strokeLinecap='round'
 			strokeLinejoin='round'
@@ -108,14 +100,14 @@ function IconEdit({ size = 14, color = 'currentColor' }) {
 		</svg>
 	);
 }
-function IconTrash({ size = 14, color = 'currentColor' }) {
+function IconTrash({ size = 14 }) {
 	return (
 		<svg
 			width={size}
 			height={size}
 			viewBox='0 0 24 24'
 			fill='none'
-			stroke={color}
+			stroke='currentColor'
 			strokeWidth='2'
 			strokeLinecap='round'
 			strokeLinejoin='round'
@@ -128,7 +120,7 @@ function IconTrash({ size = 14, color = 'currentColor' }) {
 	);
 }
 
-// ── ROOT ─────────────────────────────────────────────────────────────────────
+// ── ROOT ──────────────────────────────────────────────────────────────────────
 export default function App() {
 	const [chats, setChats] = useState([]);
 	const [activeId, setActiveId] = useState(null);
@@ -178,123 +170,119 @@ export default function App() {
 			<style>{`
         @import url('https://fonts.googleapis.com/css2?family=Nunito:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
         *{box-sizing:border-box;margin:0;padding:0;}
-        ::-webkit-scrollbar{width:8px;height:8px;}
-        ::-webkit-scrollbar-track{background:#111118;border-radius:4px;}
+
+        /* FIX #4: scrollbars visible, no horizontal overflow */
+        ::-webkit-scrollbar{width:7px;height:7px;}
+        ::-webkit-scrollbar-track{background:#111118;}
         ::-webkit-scrollbar-thumb{background:#2e2e44;border-radius:4px;}
         ::-webkit-scrollbar-thumb:hover{background:#4a4a6a;}
+
         @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
         @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
         @keyframes dotBounce{0%,80%,100%{transform:translateY(0);opacity:.5}40%{transform:translateY(-5px);opacity:1}}
         @keyframes drawerIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
         @keyframes modalIn{from{opacity:0;transform:scale(.96) translateY(8px)}to{opacity:1;transform:scale(1) translateY(0)}}
         @keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
-        @keyframes tooltipIn{from{opacity:0;transform:translateX(-50%) translateY(4px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
-        @keyframes copyFlash{0%{background:rgba(16,185,129,.18);border-color:rgba(16,185,129,.5)}100%{background:linear-gradient(135deg,rgba(124,106,247,.15),rgba(167,139,250,.1));border-color:rgba(124,106,247,.35)}}
+        @keyframes spin{to{transform:rotate(360deg)}}
+
         input:focus,textarea:focus{outline:none;}
         button{cursor:pointer;font-family:inherit;}
 
-        .chat-bubble-ai{max-width:660px;width:100%;}
-
         /* Markdown */
-        .md-body{font-size:0.88rem;line-height:1.75;color:#e8e8f0;text-align:left;}
-        .md-body p{margin-bottom:0.65em;}.md-body p:last-child{margin-bottom:0;}
+        .md-body{font-size:.88rem;line-height:1.75;color:#e8e8f0;text-align:left;}
+        .md-body p{margin-bottom:.65em;}.md-body p:last-child{margin-bottom:0;}
         .md-body strong{color:#c4b5fd;font-weight:600;}.md-body em{color:#a5b4fc;font-style:italic;}
-        .md-body ul,.md-body ol{padding-left:1.4em;margin-bottom:0.65em;}.md-body li{margin-bottom:0.2em;}
-        .md-body h1,.md-body h2,.md-body h3{font-family:'Nunito',sans-serif;font-weight:700;margin:0.8em 0 0.4em;color:#e8e8f0;}
-        .md-body h1{font-size:1.15em;}.md-body h2{font-size:1.05em;}.md-body h3{font-size:0.97em;}
-        .md-body blockquote{border-left:2px solid #7c6af7;padding-left:12px;color:#9999b3;margin:0.5em 0;}
-        .md-body code{background:#1a1a2e;border:1px solid #2a2a44;border-radius:4px;padding:1px 5px;font-family:'JetBrains Mono',monospace;font-size:0.82em;color:#a78bfa;}
-        .md-body pre{margin:0.6em 0;border-radius:10px;overflow-x:auto;border:1px solid #2a2a3a;}
-        .md-body pre code{background:none;border:none;padding:0;color:inherit;white-space:pre!important;word-break:normal!important;overflow-wrap:normal!important;}
-        .md-body table{width:100%;border-collapse:collapse;margin:0.7em 0;font-size:0.83em;}
-        .md-body th{background:#1a1a28;color:#a78bfa;font-weight:600;text-align:left;padding:7px 10px;border-bottom:1px solid #2a2a3a;}
+        .md-body ul,.md-body ol{padding-left:1.4em;margin-bottom:.65em;}.md-body li{margin-bottom:.2em;}
+        .md-body h1,.md-body h2,.md-body h3{font-family:'Nunito',sans-serif;font-weight:700;margin:.8em 0 .4em;color:#e8e8f0;}
+        .md-body h1{font-size:1.15em;}.md-body h2{font-size:1.05em;}.md-body h3{font-size:.97em;}
+        .md-body blockquote{border-left:2px solid #7c6af7;padding-left:12px;color:#9999b3;margin:.5em 0;}
+        .md-body code{background:#1a1a2e;border:1px solid #2a2a44;border-radius:4px;padding:1px 5px;
+          font-family:'JetBrains Mono',monospace;font-size:.82em;color:#a78bfa;}
+        /* FIX #4: pre blocks scroll horizontally within themselves, never push layout */
+        .md-body pre{margin:.6em 0;border-radius:10px;overflow-x:auto;border:1px solid #2a2a3a;max-width:100%;}
+        .md-body pre code{background:none;border:none;padding:0;color:inherit;
+          white-space:pre!important;word-break:normal!important;overflow-wrap:normal!important;}
+        .md-body table{width:100%;border-collapse:collapse;margin:.7em 0;font-size:.83em;}
+        .md-body th{background:#1a1a28;color:#a78bfa;font-weight:600;text-align:left;
+          padding:7px 10px;border-bottom:1px solid #2a2a3a;}
         .md-body td{padding:6px 10px;border-bottom:1px solid #1e1e2e;color:#c4c4d8;}
         .md-body tr:hover td{background:rgba(124,106,247,.04);}
         .md-body a{color:#818cf8;text-decoration:underline;}
-        .md-body hr{border:none;border-top:1px solid #1e1e2e;margin:0.8em 0;}
-        .cursor-blink{display:inline-block;width:2px;height:1em;background:#7c6af7;margin-left:2px;vertical-align:text-bottom;animation:blink 1s step-start infinite;border-radius:1px;}
+        .md-body hr{border:none;border-top:1px solid #1e1e2e;margin:.8em 0;}
+        .cursor-blink{display:inline-block;width:2px;height:1em;background:#7c6af7;
+          margin-left:2px;vertical-align:text-bottom;animation:blink 1s step-start infinite;border-radius:1px;}
 
-        /* Chat item borders */
-        .chat-item{border:1.5px solid #252535!important;transition:all .15s!important;}
+        /* Chat items */
+        .chat-item{border:1.5px solid #252535!important;border-radius:8px;transition:all .15s!important;}
         .chat-item:hover{border-color:#3a3a5a!important;background:rgba(124,106,247,.07)!important;}
         .chat-item.active{border-color:#7c6af7!important;background:rgba(124,106,247,.14)!important;}
 
-        /* Doc row */
-        .doc-item-row{border:1px solid #1e1e2e;transition:all .14s;}
-        .doc-item-row:hover{border-color:#2a2a3a;}
-        .doc-item-row .doc-menu-btn{opacity:0;transition:opacity .15s;}
-        .doc-item-row:hover .doc-menu-btn{opacity:1;}
+        /* FIX #1: tooltip — rendered as FIXED positioned portal to escape overflow:hidden */
+        /* We use a data-driven JS tooltip component instead of CSS ::after to avoid clipping */
 
-        /* FIX #1 / #4: "Copy full response" button — with flash animation on copy */
-        .copy-response-btn{
-          display:inline-flex;align-items:center;gap:6px;
-          margin-top:10px;padding:6px 14px;
-          background:linear-gradient(135deg,rgba(124,106,247,.15),rgba(167,139,250,.1));
-          border:1px solid rgba(124,106,247,.35);
-          border-radius:8px;color:#a78bfa;font-size:0.76rem;font-weight:600;
-          cursor:pointer;transition:all .2s;font-family:Inter,sans-serif;
-        }
-        .copy-response-btn:hover{background:linear-gradient(135deg,rgba(124,106,247,.25),rgba(167,139,250,.18));border-color:rgba(124,106,247,.6);color:#c4b5fd;}
+        /* Copy response */
+        .copy-response-btn{display:inline-flex;align-items:center;gap:6px;margin-top:10px;
+          padding:6px 14px;background:linear-gradient(135deg,rgba(124,106,247,.15),rgba(167,139,250,.1));
+          border:1px solid rgba(124,106,247,.35);border-radius:8px;color:#a78bfa;
+          font-size:.76rem;font-weight:600;cursor:pointer;transition:all .2s;font-family:Inter,sans-serif;}
+        .copy-response-btn:hover{background:linear-gradient(135deg,rgba(124,106,247,.25),rgba(167,139,250,.18));
+          border-color:rgba(124,106,247,.6);color:#c4b5fd;}
         .copy-response-btn.copied{background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.45);color:#10b981;}
 
-        /* Code block copy */
+        /* Code copy */
         .code-block-wrap{position:relative;}
-        .code-copy-btn{
-          position:absolute;top:8px;right:8px;
-          display:inline-flex;align-items:center;gap:4px;
-          background:rgba(30,28,50,.85);border:1px solid rgba(124,106,247,.35);
-          color:#a78bfa;border-radius:6px;padding:3px 9px;
-          font-size:0.7rem;cursor:pointer;opacity:0;transition:opacity .15s,background .15s,color .15s;
-          font-family:Inter,sans-serif;backdrop-filter:blur(4px);
-        }
+        .code-copy-btn{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:4px;
+          background:rgba(30,28,50,.85);border:1px solid rgba(124,106,247,.35);color:#a78bfa;
+          border-radius:6px;padding:3px 9px;font-size:.7rem;cursor:pointer;opacity:0;
+          transition:opacity .15s,background .15s,color .15s;font-family:Inter,sans-serif;backdrop-filter:blur(4px);}
         .code-block-wrap:hover .code-copy-btn{opacity:1;}
         .code-copy-btn.copied{color:#10b981;border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.12);}
 
-        /* FIX #2: msg meta only on user hover; AI response has NO meta bar */
+        /* Msg meta hover */
         .msg-meta{display:flex;align-items:center;gap:8px;margin-top:5px;opacity:0;transition:opacity .15s;}
         .msg-wrap:hover .msg-meta{opacity:1;}
 
-        /* FIX #4: icon action buttons */
-        .icon-btn{
-          display:inline-flex;align-items:center;justify-content:center;
-          background:transparent;border:1px solid transparent;
-          border-radius:6px;padding:4px;cursor:pointer;
-          color:#55556a;transition:all .15s;
-        }
+        /* Icon action buttons */
+        .icon-btn{display:inline-flex;align-items:center;justify-content:center;background:transparent;
+          border:1px solid transparent;border-radius:6px;padding:4px;cursor:pointer;
+          color:#55556a;transition:all .15s;}
         .icon-btn:hover{color:#c4b5fd;border-color:rgba(124,106,247,.4);background:rgba(124,106,247,.1);}
-        .icon-btn.danger:hover{color:#f87171;border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.1);}
 
-        /* Edit prompt textarea */
-        .edit-prompt-area{
-          width:100%;padding:10px 13px;
-          background:#1a1a24;border:1.5px solid #7c6af7;
-          border-radius:10px;color:#e8e8f0;
-          font-size:0.88rem;font-family:Inter,sans-serif;
-          resize:vertical;min-height:60px;line-height:1.6;
-        }
-        .edit-prompt-area:focus{outline:none;}
+        /* Edit area */
+        .edit-prompt-area{width:100%;padding:10px 13px;background:#1a1a24;border:1.5px solid #7c6af7;
+          border-radius:10px;color:#e8e8f0;font-size:.88rem;font-family:Inter,sans-serif;
+          resize:vertical;min-height:60px;line-height:1.6;}
 
-        /* FIX #6: tooltip BELOW the toggle button */
-        .tt{position:relative;display:inline-flex;}
-        .tt::after{
-          content:attr(data-tip);
-          position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%) translateY(-4px);
+        /* Doc rows — FIX #2: opacity controlled by JS state, not CSS hover alone */
+        .doc-item-row{border:1px solid #1e1e2e;border-radius:8px;transition:border-color .14s;}
+        .doc-item-row:hover{border-color:#2a2a3a;}
+
+        /* FIX #4: doc panel and chat area never overflow horizontally */
+        .doc-panel{overflow-x:hidden!important;}
+        .chat-area{overflow-x:hidden!important;}
+        .msg-inner{overflow-x:hidden;word-break:break-word;}
+
+        /* Doc meta single line */
+        .doc-meta{font-size:.63rem;color:#55556a;margin-top:2px;
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+
+        /* FIX #1: JS-rendered portal tooltip */
+        .portal-tooltip{
+          position:fixed;z-index:99999;
           background:linear-gradient(135deg,#1c1c2e,#252540);
           border:1px solid #3a3a5a;color:#c4b5fd;
-          font-size:0.71rem;font-family:Inter,sans-serif;font-weight:500;
+          font-size:.71rem;font-family:Inter,sans-serif;font-weight:500;
           padding:5px 10px;border-radius:8px;white-space:nowrap;
-          pointer-events:none;opacity:0;transition:opacity .15s,transform .15s;
+          pointer-events:none;
           box-shadow:0 4px 16px rgba(0,0,0,.5);
-          letter-spacing:0.01em;z-index:9999;
+          letter-spacing:.01em;
+          animation:ttFadeIn .12s ease;
         }
-        .tt:hover::after{opacity:1;transform:translateX(-50%) translateY(0);}
-
-        /* FIX #8: doc meta one line */
-        .doc-meta{
-          font-size:0.63rem;color:#55556a;margin-top:2px;
-          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-        }
+        @keyframes ttFadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
       `}</style>
+
+			{/* FIX #1: global tooltip portal rendered at root level — never clipped */}
+			<TooltipPortal />
 
 			<Drawer
 				open={drawer}
@@ -307,12 +295,10 @@ export default function App() {
 				onToggle={() => setDrawer((v) => !v)}
 			/>
 
-			{/* FIX #6: open-sidebar button also uses .tt pointing down */}
 			{!drawer && (
 				<button
 					onClick={() => setDrawer(true)}
-					className='tt'
-					data-tip='Open sidebar'
+					{...tip('Open sidebar')}
 					style={{
 						position: 'fixed',
 						top: 16,
@@ -359,7 +345,43 @@ export default function App() {
 	);
 }
 
-// ── DRAWER ───────────────────────────────────────────────────────────────────
+// ── FIX #1: Portal tooltip system ────────────────────────────────────────────
+// Single global state — avoids needing Context for this simple case
+let _setTipState = () => {};
+
+// Call this to attach tooltip to any element: {...tip('My tooltip')}
+function tip(label) {
+	return {
+		onMouseEnter(e) {
+			const r = e.currentTarget.getBoundingClientRect();
+			_setTipState({ label, x: r.left + r.width / 2, y: r.bottom + 6 });
+		},
+		onMouseLeave() {
+			_setTipState(null);
+		},
+	};
+}
+
+function TooltipPortal() {
+	const [state, setState] = useState(null);
+	useEffect(() => {
+		_setTipState = setState;
+		return () => {
+			_setTipState = () => {};
+		};
+	}, []);
+	if (!state) return null;
+	return (
+		<div
+			className='portal-tooltip'
+			style={{ left: state.x, top: state.y, transform: 'translateX(-50%)' }}
+		>
+			{state.label}
+		</div>
+	);
+}
+
+// ── DRAWER ────────────────────────────────────────────────────────────────────
 function Drawer({
 	open,
 	chats,
@@ -375,6 +397,7 @@ function Drawer({
 	const [renameV, setRenameV] = useState('');
 	const [menuId, setMenuId] = useState(null);
 	const menuRef = useRef();
+
 	useEffect(() => {
 		const h = (e) => {
 			if (menuRef.current && !menuRef.current.contains(e.target))
@@ -383,7 +406,9 @@ function Drawer({
 		document.addEventListener('mousedown', h);
 		return () => document.removeEventListener('mousedown', h);
 	}, []);
+
 	if (!open) return null;
+
 	return (
 		<>
 			<div
@@ -396,8 +421,10 @@ function Drawer({
 					display: 'flex',
 					flexDirection: 'column',
 					animation: 'drawerIn .2s ease',
+					overflow: 'hidden',
 				}}
 			>
+				{/* Header */}
 				<div
 					style={{
 						padding: '14px 12px 12px',
@@ -405,6 +432,7 @@ function Drawer({
 						display: 'flex',
 						alignItems: 'center',
 						gap: 9,
+						flexShrink: 0,
 					}}
 				>
 					<div
@@ -436,16 +464,14 @@ function Drawer({
 					>
 						Docwise
 					</span>
-					{/* FIX #6: tooltip below the collapse button */}
 					<button
 						onClick={onToggle}
-						className='tt'
-						data-tip='Collapse sidebar'
+						{...tip('Collapse sidebar')}
 						style={{
 							background: 'transparent',
 							border: 'none',
 							color: '#55556a',
-							fontSize: '0.95rem',
+							fontSize: '.95rem',
 							padding: '4px 6px',
 							borderRadius: 6,
 							lineHeight: 1,
@@ -457,9 +483,11 @@ function Drawer({
 					</button>
 				</div>
 
-				<div style={{ padding: '12px 12px 8px' }}>
+				{/* New chat */}
+				<div style={{ padding: '12px 12px 8px', flexShrink: 0 }}>
 					<button
 						onClick={onNew}
+						{...tip('Start a new chat')}
 						style={{
 							width: '100%',
 							padding: '9px 12px',
@@ -467,7 +495,7 @@ function Drawer({
 							border: '1px solid #2a2a3a',
 							background: 'transparent',
 							color: '#e8e8f0',
-							fontSize: '0.84rem',
+							fontSize: '.84rem',
 							fontWeight: 500,
 							display: 'flex',
 							alignItems: 'center',
@@ -484,11 +512,19 @@ function Drawer({
 					</button>
 				</div>
 
-				<div style={{ flex: 1, overflowY: 'auto', padding: '4px 8px 12px' }}>
+				{/* Chat list */}
+				<div
+					style={{
+						flex: 1,
+						overflowY: 'auto',
+						overflowX: 'hidden',
+						padding: '4px 8px 12px',
+					}}
+				>
 					{chats.length === 0 && (
 						<div
 							style={{
-								fontSize: '0.74rem',
+								fontSize: '.74rem',
 								color: '#55556a',
 								padding: '8px 8px',
 							}}
@@ -509,7 +545,6 @@ function Drawer({
 										alignItems: 'center',
 										gap: 7,
 										padding: '8px 10px',
-										borderRadius: 8,
 										cursor: 'pointer',
 										borderLeft: active
 											? '2px solid #7c6af7'
@@ -517,20 +552,21 @@ function Drawer({
 									}}
 								>
 									<span
-										style={{ fontSize: '0.8rem', opacity: 0.6, flexShrink: 0 }}
+										style={{ fontSize: '.8rem', opacity: 0.6, flexShrink: 0 }}
 									>
 										💬
 									</span>
 									<span
 										style={{
 											flex: 1,
-											fontSize: '0.8rem',
+											fontSize: '.8rem',
 											color: active ? '#e8e8f0' : '#8888a0',
 											whiteSpace: 'nowrap',
 											overflow: 'hidden',
 											textOverflow: 'ellipsis',
 											fontWeight: active ? 500 : 400,
 										}}
+										title={c.name}
 									>
 										{c.name}
 									</span>
@@ -539,8 +575,7 @@ function Drawer({
 											e.stopPropagation();
 											setMenuId(mOpen ? null : c.id);
 										}}
-										className='tt'
-										data-tip='Options'
+										{...tip('Options')}
 										style={{
 											background: 'transparent',
 											border: 'none',
@@ -550,7 +585,7 @@ function Drawer({
 											borderRadius: 4,
 											lineHeight: 1,
 											flexShrink: 0,
-											opacity: active ? 1 : 0,
+											opacity: active || mOpen ? 1 : 0,
 											transition: 'opacity .15s,color .15s',
 										}}
 										onMouseEnter={(e) => {
@@ -558,13 +593,15 @@ function Drawer({
 											e.currentTarget.style.color = '#9999b3';
 										}}
 										onMouseLeave={(e) => {
-											if (!active) e.currentTarget.style.opacity = '0';
+											if (!active && !mOpen)
+												e.currentTarget.style.opacity = '0';
 											e.currentTarget.style.color = '#55556a';
 										}}
 									>
 										⋮
 									</button>
 								</div>
+
 								{mOpen && (
 									<div
 										ref={menuRef}
@@ -643,7 +680,7 @@ function Drawer({
 				<Modal title='Delete Chat?' onClose={() => setDeleteT(null)}>
 					<p
 						style={{
-							fontSize: '0.85rem',
+							fontSize: '.85rem',
 							color: '#9999b3',
 							lineHeight: 1.65,
 							marginBottom: 20,
@@ -667,7 +704,7 @@ function Drawer({
 	);
 }
 
-// ── CHAT WINDOW ──────────────────────────────────────────────────────────────
+// ── CHAT WINDOW ───────────────────────────────────────────────────────────────
 function ChatWindow({ chatId, chatName, onChatRenamed }) {
 	const [docs, setDocs] = useState([]);
 	const [selIds, setSelIds] = useState([]);
@@ -679,12 +716,15 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 	const [renameDoc, setRenameDoc] = useState(null);
 	const [deleteDoc, setDeleteDoc] = useState(null);
 	const [renameDocV, setRenameDocV] = useState('');
+	// FIX #2: track open menu id; close-on-outside handled once at component level
 	const [docMenuId, setDocMenuId] = useState(null);
 	const [editingIdx, setEditingIdx] = useState(null);
 	const [editVal, setEditVal] = useState('');
+
 	const fileRef = useRef();
 	const scrollRef = useRef();
-	const docMenuRef = useRef();
+	// FIX #2: one ref wrapping the ENTIRE doc list, not per-card
+	const docListRef = useRef();
 
 	useEffect(() => {
 		Promise.all([
@@ -696,13 +736,16 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 			setMessages(m);
 		});
 	}, [chatId]);
+
 	useEffect(() => {
 		if (scrollRef.current)
 			scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
 	}, [messages, thinking]);
+
+	// FIX #2: outside-click uses the doc LIST ref — covers all cards uniformly
 	useEffect(() => {
 		const h = (e) => {
-			if (docMenuRef.current && !docMenuRef.current.contains(e.target))
+			if (docListRef.current && !docListRef.current.contains(e.target))
 				setDocMenuId(null);
 		};
 		document.addEventListener('mousedown', h);
@@ -735,7 +778,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 								pages: data.pages,
 								file_size: data.file_size,
 								chat_id: chatId,
-								created_at: new Date().toISOString(),
+								created_at: data.created_at || new Date().toISOString(),
 							},
 						],
 			);
@@ -772,7 +815,6 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 
 	const toggleSel = (id) =>
 		setSelIds((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-	// FIX #5: toggleAll has NO tooltip (.tt class removed from that button)
 	const toggleAll = () =>
 		setSelIds(selIds.length === docs.length ? [] : docs.map((d) => d.id));
 
@@ -806,8 +848,8 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 			});
 			const reader = res.body.getReader();
 			const dec = new TextDecoder();
-			let bot = '';
-			let buf = '';
+			let bot = '',
+				buf = '';
 			while (true) {
 				const { value, done } = await reader.read();
 				if (done) break;
@@ -869,9 +911,10 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 			send();
 		}
 	};
+
 	const totalPages = docs
 		.filter((d) => selIds.includes(d.id))
-		.reduce((a, d) => a + (d.pages || 0), 0);
+		.reduce((a, d) => a + (Number(d.pages) || 0), 0);
 
 	return (
 		<>
@@ -883,8 +926,10 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 					overflow: 'hidden',
 				}}
 			>
-				{/* FIX #8: doc panel wider (260px) so meta fits on one line */}
+				{/* ── Doc panel ── */}
+				{/* FIX #4: overflowX:hidden so nothing bleeds horizontally */}
 				<div
+					className='doc-panel'
 					style={{
 						width: 260,
 						minWidth: 260,
@@ -899,13 +944,14 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 						style={{
 							padding: '14px 12px 10px',
 							borderBottom: '1px solid #1e1e2e',
+							flexShrink: 0,
 						}}
 					>
 						<div
 							style={{
-								fontSize: '0.7rem',
+								fontSize: '.7rem',
 								fontWeight: 600,
-								letterSpacing: '0.1em',
+								letterSpacing: '.1em',
 								textTransform: 'uppercase',
 								color: '#55556a',
 								marginBottom: 10,
@@ -913,6 +959,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 						>
 							Documents
 						</div>
+
 						<div
 							onClick={() => fileRef.current.click()}
 							onDragOver={(e) => {
@@ -925,6 +972,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 								setDragOver(false);
 								Array.from(e.dataTransfer.files).forEach(upload);
 							}}
+							{...tip('Click to browse or drag & drop PDF files')}
 							style={{
 								border: `1.5px dashed ${dragOver ? '#7c6af7' : '#2a2a3a'}`,
 								borderRadius: 10,
@@ -938,7 +986,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 							<div style={{ fontSize: '1.3rem', marginBottom: 4 }}>📄</div>
 							<div
 								style={{
-									fontSize: '0.75rem',
+									fontSize: '.75rem',
 									color: '#55556a',
 									lineHeight: 1.4,
 								}}
@@ -956,7 +1004,16 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 						/>
 					</div>
 
-					<div style={{ flex: 1, overflowY: 'auto', padding: '8px 10px' }}>
+					{/* FIX #2: ref on the list container, covers ALL doc cards */}
+					<div
+						ref={docListRef}
+						style={{
+							flex: 1,
+							overflowY: 'auto',
+							overflowX: 'hidden',
+							padding: '8px 10px',
+						}}
+					>
 						{docs.length > 0 && (
 							<div
 								style={{
@@ -968,23 +1025,22 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 							>
 								<span
 									style={{
-										fontSize: '0.67rem',
+										fontSize: '.67rem',
 										color: '#55556a',
 										fontWeight: 600,
 										textTransform: 'uppercase',
-										letterSpacing: '0.08em',
+										letterSpacing: '.08em',
 									}}
 								>
 									PDFs ({docs.length})
 								</span>
-								{/* FIX #5: NO tooltip on select/deselect all */}
 								<button
 									onClick={toggleAll}
 									style={{
 										background: 'none',
 										border: 'none',
 										color: '#7c6af7',
-										fontSize: '0.7rem',
+										fontSize: '.7rem',
 										cursor: 'pointer',
 									}}
 								>
@@ -994,30 +1050,31 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 								</button>
 							</div>
 						)}
+
 						{docs.map((d) => {
 							const sel = selIds.includes(d.id);
+							// FIX #2: menu open state is driven by docMenuId — each card checks its own id
 							const mOpen = docMenuId === d.id;
-							// FIX #8 + #9: build meta string on one line
+
 							const metaParts = [];
 							if (d.pages)
 								metaParts.push(
 									`${d.pages} ${d.pages === 1 ? 'page' : 'pages'}`,
 								);
-							const sz = fmtSize(d.file_size);
+							const sz = fmtSize(d.file_size); // FIX #6: coerced to number in helper
 							if (sz) metaParts.push(sz);
-							const dt = fmtDate(d.created_at);
+							const dt = fmtDate(d.created_at); // FIX #6: robust ISO parser
 							if (dt) metaParts.push(dt);
 							const metaLine = metaParts.join(' · ');
+
 							return (
 								<div
 									key={d.id}
 									className='doc-item-row'
 									style={{
-										borderRadius: 8,
 										background: sel ? 'rgba(124,106,247,.08)' : 'transparent',
 										marginBottom: 4,
 										position: 'relative',
-										overflow: 'visible',
 									}}
 								>
 									<div
@@ -1028,8 +1085,10 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 											padding: '7px 8px',
 										}}
 									>
+										{/* Checkbox */}
 										<div
 											onClick={() => toggleSel(d.id)}
+											{...tip(sel ? 'Deselect document' : 'Select for search')}
 											style={{
 												width: 15,
 												height: 15,
@@ -1049,7 +1108,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 												<span
 													style={{
 														color: 'white',
-														fontSize: '0.6rem',
+														fontSize: '.6rem',
 														lineHeight: 1,
 													}}
 												>
@@ -1057,13 +1116,15 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 												</span>
 											)}
 										</div>
+
+										{/* Name + meta */}
 										<div
 											onClick={() => toggleSel(d.id)}
 											style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
 										>
 											<div
 												style={{
-													fontSize: '0.78rem',
+													fontSize: '.78rem',
 													fontWeight: 500,
 													color: sel ? '#e8e8f0' : '#8888a0',
 													whiteSpace: 'nowrap',
@@ -1074,92 +1135,92 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 											>
 												{d.display_name}
 											</div>
-											{/* FIX #8: single-line meta, nowrap, ellipsis */}
 											<div className='doc-meta' title={metaLine}>
 												{metaLine}
 											</div>
 										</div>
-										<div
-											style={{ position: 'relative', flexShrink: 0 }}
-											ref={docMenuRef}
+
+										{/* FIX #2: ⋮ button — state toggle uses this card's id only */}
+										<button
+											onClick={(e) => {
+												e.stopPropagation();
+												setDocMenuId(mOpen ? null : d.id);
+											}}
+											{...tip('Rename or delete')}
+											style={{
+												background: 'transparent',
+												border: 'none',
+												color: '#55556a',
+												fontSize: '.95rem',
+												padding: '2px 4px',
+												borderRadius: 4,
+												lineHeight: 1,
+												cursor: 'pointer',
+												flexShrink: 0,
+												// Always visible — no CSS opacity trick that can mis-fire
+												opacity: 1,
+											}}
+											onMouseEnter={(e) => {
+												e.currentTarget.style.color = '#9999b3';
+												e.currentTarget.style.background =
+													'rgba(255,255,255,.06)';
+											}}
+											onMouseLeave={(e) => {
+												e.currentTarget.style.color = '#55556a';
+												e.currentTarget.style.background = 'transparent';
+											}}
 										>
-											<button
-												className='doc-menu-btn tt'
-												data-tip='Rename or delete'
-												onClick={(e) => {
-													e.stopPropagation();
-													setDocMenuId(mOpen ? null : d.id);
-												}}
-												style={{
-													background: 'transparent',
-													border: 'none',
-													color: '#55556a',
-													fontSize: '0.95rem',
-													padding: '2px 4px',
-													borderRadius: 4,
-													lineHeight: 1,
-													cursor: 'pointer',
-												}}
-												onMouseEnter={(e) => {
-													e.currentTarget.style.color = '#9999b3';
-													e.currentTarget.style.background =
-														'rgba(255,255,255,.06)';
-												}}
-												onMouseLeave={(e) => {
-													e.currentTarget.style.color = '#55556a';
-													e.currentTarget.style.background = 'transparent';
-												}}
-											>
-												⋮
-											</button>
-											{mOpen && (
-												<div
-													style={{
-														position: 'absolute',
-														right: 0,
-														top: '100%',
-														background: '#1c1c2a',
-														border: '1px solid #2e2e44',
-														borderRadius: 10,
-														padding: 5,
-														width: 140,
-														zIndex: 300,
-														boxShadow: '0 8px 32px rgba(0,0,0,.6)',
-													}}
-												>
-													{/* FIX #4: icon buttons in dropdown */}
-													<DropItem
-														icon={<IconEdit size={13} />}
-														label='Rename'
-														onClick={() => {
-															setRenameDocV(d.display_name);
-															setRenameDoc(d);
-															setDocMenuId(null);
-														}}
-													/>
-													<div
-														style={{
-															height: 1,
-															background: '#2e2e44',
-															margin: '3px 6px',
-														}}
-													/>
-													<DropItem
-														icon={<IconTrash size={13} />}
-														label='Delete'
-														danger
-														onClick={() => {
-															setDeleteDoc(d);
-															setDocMenuId(null);
-														}}
-													/>
-												</div>
-											)}
-										</div>
+											⋮
+										</button>
 									</div>
+
+									{/* FIX #2: dropdown rendered INSIDE the card div — correctly scoped */}
+									{mOpen && (
+										<div
+											style={{
+												position: 'absolute',
+												right: 4,
+												top: '100%',
+												background: '#1c1c2a',
+												border: '1px solid #2e2e44',
+												borderRadius: 10,
+												padding: 5,
+												width: 140,
+												zIndex: 400,
+												boxShadow: '0 8px 32px rgba(0,0,0,.6)',
+											}}
+										>
+											<DropItem
+												icon={<IconEdit size={13} />}
+												label='Rename'
+												onClick={() => {
+													setRenameDocV(d.display_name);
+													setRenameDoc(d);
+													setDocMenuId(null);
+												}}
+											/>
+											<div
+												style={{
+													height: 1,
+													background: '#2e2e44',
+													margin: '3px 6px',
+												}}
+											/>
+											<DropItem
+												icon={<IconTrash size={13} />}
+												label='Delete'
+												danger
+												onClick={() => {
+													setDeleteDoc(d);
+													setDocMenuId(null);
+												}}
+											/>
+										</div>
+									)}
 								</div>
 							);
 						})}
+
 						{selIds.length > 0 && (
 							<div
 								style={{
@@ -1168,7 +1229,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 									background: 'rgba(124,106,247,.08)',
 									border: '1px solid rgba(124,106,247,.2)',
 									borderRadius: 7,
-									fontSize: '0.72rem',
+									fontSize: '.72rem',
 									color: '#a78bfa',
 									textAlign: 'center',
 								}}
@@ -1180,8 +1241,10 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 					</div>
 				</div>
 
-				{/* Chat area */}
+				{/* ── Chat area ── */}
+				{/* FIX #4: overflowX:hidden on chat area too */}
 				<div
+					className='chat-area'
 					style={{
 						flex: 1,
 						display: 'flex',
@@ -1190,6 +1253,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 						minWidth: 0,
 					}}
 				>
+					{/* Topbar */}
 					<div
 						style={{
 							display: 'flex',
@@ -1204,7 +1268,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 							style={{
 								fontFamily: 'Nunito,sans-serif',
 								fontWeight: 700,
-								fontSize: '0.95rem',
+								fontSize: '.95rem',
 								color: '#e8e8f0',
 							}}
 						>
@@ -1220,7 +1284,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 									border: '1px solid #2a2a3a',
 									borderRadius: 20,
 									padding: '3px 10px',
-									fontSize: '0.72rem',
+									fontSize: '.72rem',
 									color: '#8888a0',
 									marginLeft: 4,
 								}}
@@ -1241,9 +1305,15 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 						)}
 					</div>
 
+					{/* Messages */}
 					<div
 						ref={scrollRef}
-						style={{ flex: 1, overflowY: 'scroll', padding: '24px 0' }}
+						style={{
+							flex: 1,
+							overflowY: 'scroll',
+							overflowX: 'hidden',
+							padding: '24px 0',
+						}}
 					>
 						<div style={{ maxWidth: 700, margin: '0 auto', padding: '0 24px' }}>
 							{messages.length === 0 && (
@@ -1260,7 +1330,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 									}}
 								>
 									<div style={{ fontSize: '1.8rem', opacity: 0.3 }}>💬</div>
-									<div style={{ fontSize: '0.87rem' }}>
+									<div style={{ fontSize: '.87rem' }}>
 										{docs.length === 0
 											? 'Upload PDFs to start'
 											: selIds.length === 0
@@ -1316,7 +1386,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 																	border: '1px solid #2a2a3a',
 																	background: 'transparent',
 																	color: '#9999b3',
-																	fontSize: '0.8rem',
+																	fontSize: '.8rem',
 																}}
 															>
 																Cancel
@@ -1330,7 +1400,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 																	background:
 																		'linear-gradient(135deg,#7c6af7,#6d58f0)',
 																	color: 'white',
-																	fontSize: '0.8rem',
+																	fontSize: '.8rem',
 																	fontWeight: 600,
 																}}
 															>
@@ -1357,14 +1427,14 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 																color: '#c7d2fe',
 																padding: '11px 15px',
 																borderRadius: '14px 14px 4px 14px',
-																fontSize: '0.88rem',
+																fontSize: '.88rem',
 																lineHeight: 1.72,
 																textAlign: 'left',
+																wordBreak: 'break-word',
 															}}
 														>
 															{m.content}
 														</div>
-														{/* FIX #2: only user messages get the meta bar (timestamp + edit + copy icons) */}
 														<div
 															className='msg-meta'
 															style={{ justifyContent: 'flex-end' }}
@@ -1372,17 +1442,19 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 															{m.created_at && (
 																<span
 																	style={{
-																		fontSize: '0.68rem',
+																		fontSize: '.68rem',
 																		color: '#55556a',
 																	}}
 																>
-																	{fmtTime(m.created_at)}
+																	{new Date(m.created_at).toLocaleTimeString(
+																		undefined,
+																		{ hour: '2-digit', minute: '2-digit' },
+																	)}
 																</span>
 															)}
-															{/* FIX #4: SVG icon buttons */}
 															<button
-																className='icon-btn tt'
-																data-tip='Edit prompt'
+																className='icon-btn'
+																{...tip('Edit prompt')}
 																onClick={() => {
 																	setEditVal(m.content);
 																	setEditingIdx(i);
@@ -1392,11 +1464,12 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 															</button>
 															<CopyIconBtn
 																text={m.content}
-																tip='Copy message'
+																tipLabel='Copy message'
 															/>
 														</div>
 													</div>
 													<div
+														{...tip('You')}
 														style={{
 															width: 30,
 															height: 30,
@@ -1406,7 +1479,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 															display: 'flex',
 															alignItems: 'center',
 															justifyContent: 'center',
-															fontSize: '0.63rem',
+															fontSize: '.63rem',
 															fontWeight: 700,
 															color: 'white',
 															flexShrink: 0,
@@ -1428,6 +1501,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 											}}
 										>
 											<div
+												{...tip('Docwise AI')}
 												style={{
 													width: 30,
 													height: 30,
@@ -1436,7 +1510,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 													display: 'flex',
 													alignItems: 'center',
 													justifyContent: 'center',
-													fontSize: '0.63rem',
+													fontSize: '.63rem',
 													fontWeight: 700,
 													color: 'white',
 													flexShrink: 0,
@@ -1446,15 +1520,16 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 												AI
 											</div>
 											<div style={{ flex: 1, minWidth: 0 }}>
+												{/* FIX #4: msg-inner prevents bubble from overflowing layout */}
 												<div
-													className='chat-bubble-ai'
+													className='msg-inner chat-bubble-ai'
 													style={{
 														background: '#111118',
 														border: '1px solid #1e1e2e',
 														color: '#e8e8f0',
 														padding: '12px 16px',
 														borderRadius: '14px 14px 14px 4px',
-														fontSize: '0.88rem',
+														fontSize: '.88rem',
 														lineHeight: 1.72,
 													}}
 												>
@@ -1501,11 +1576,13 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 																							customStyle={{
 																								margin: 0,
 																								borderRadius: 10,
-																								fontSize: '0.82em',
+																								fontSize: '.82em',
 																								overflowX: 'auto',
 																								whiteSpace: 'pre',
 																								wordBreak: 'normal',
 																								overflowWrap: 'normal',
+																								/* FIX #4: code block scrolls within itself */
+																								maxWidth: '100%',
 																							}}
 																							codeTagProps={{
 																								style: {
@@ -1542,12 +1619,9 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 													)}
 												</div>
 
-												{/* FIX #1: copy response button with "Copied!" feedback */}
 												{m.content && !thinking && (
 													<CopyResponseBtn text={m.content} />
 												)}
-
-												{/* FIX #2: NO msg-meta / timestamp on AI side */}
 												{m.sources?.length > 0 && (
 													<SourceChip sources={m.sources} />
 												)}
@@ -1559,6 +1633,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 						</div>
 					</div>
 
+					{/* Input */}
 					<div
 						style={{
 							flexShrink: 0,
@@ -1603,7 +1678,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 										background: 'transparent',
 										border: 'none',
 										color: '#e8e8f0',
-										fontSize: '0.91rem',
+										fontSize: '.91rem',
 										fontFamily: 'Inter,sans-serif',
 										padding: '2px 0',
 									}}
@@ -1611,8 +1686,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 								<button
 									onClick={send}
 									disabled={!input.trim() || thinking || selIds.length === 0}
-									className='tt'
-									data-tip='Send (Enter)'
+									{...tip('Send (Enter)')}
 									style={{
 										padding: '7px 16px',
 										borderRadius: 10,
@@ -1626,7 +1700,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 												? '#55556a'
 												: 'white',
 										fontWeight: 600,
-										fontSize: '0.84rem',
+										fontSize: '.84rem',
 										cursor:
 											!input.trim() || thinking || !selIds.length
 												? 'not-allowed'
@@ -1645,7 +1719,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 							<div
 								style={{
 									textAlign: 'center',
-									fontSize: '0.68rem',
+									fontSize: '.68rem',
 									color: '#3a3a4a',
 									marginTop: 7,
 								}}
@@ -1657,6 +1731,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 				</div>
 			</div>
 
+			{/* Doc modals */}
 			{renameDoc && (
 				<Modal title='Rename Document' onClose={() => setRenameDoc(null)}>
 					<input
@@ -1679,7 +1754,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 				<Modal title='Remove Document?' onClose={() => setDeleteDoc(null)}>
 					<p
 						style={{
-							fontSize: '0.85rem',
+							fontSize: '.85rem',
 							color: '#9999b3',
 							lineHeight: 1.65,
 							marginBottom: 20,
@@ -1700,7 +1775,7 @@ function ChatWindow({ chatId, chatName, onChatRenamed }) {
 	);
 }
 
-// ── FIX #1: Copy Response Button with "Copied!" state ────────────────────────
+// ── Copy response button ───────────────────────────────────────────────────────
 function CopyResponseBtn({ text }) {
 	const [copied, setCopied] = useState(false);
 	function doCopy() {
@@ -1719,8 +1794,7 @@ function CopyResponseBtn({ text }) {
 	);
 }
 
-// ── FIX #4: inline icon copy button (for user messages) ──────────────────────
-function CopyIconBtn({ text, tip }) {
+function CopyIconBtn({ text, tipLabel }) {
 	const [copied, setCopied] = useState(false);
 	function doCopy() {
 		copyText(text);
@@ -1729,8 +1803,8 @@ function CopyIconBtn({ text, tip }) {
 	}
 	return (
 		<button
-			className={`icon-btn tt${copied ? ' copied' : ''}`}
-			data-tip={copied ? 'Copied!' : tip}
+			className='icon-btn'
+			{...tip(copied ? 'Copied!' : tipLabel)}
 			onClick={doCopy}
 			style={{ color: copied ? '#10b981' : undefined }}
 		>
@@ -1739,7 +1813,6 @@ function CopyIconBtn({ text, tip }) {
 	);
 }
 
-// ── Code block copy button ────────────────────────────────────────────────────
 function CodeCopyBtn({ text }) {
 	const [copied, setCopied] = useState(false);
 	function doCopy() {
@@ -1779,19 +1852,20 @@ function SourceChip({ sources }) {
 				alignItems: 'center',
 			}}
 		>
-			<span style={{ fontSize: '0.68rem', color: '#55556a' }}>Source:</span>
+			<span style={{ fontSize: '.68rem', color: '#55556a' }}>Source:</span>
 			{sources.map((s, i) => {
-				const name = s.filename ? s.filename.replace(/\.pdf$/i, '') : 'Unknown';
+				const name = (s.filename || 'Unknown').replace(/\.pdf$/i, '');
 				const pages = Array.isArray(s.pages)
 					? s.pages.length === 1
 						? `p.${s.pages[0]}`
-						: `p.${s.pages.join(',')}`
+						: `pp.${s.pages.join(',')}`
 					: s.page
 						? `p.${s.page}`
 						: '';
 				return (
 					<span
 						key={i}
+						{...tip(`${name}${pages ? ' · ' + pages : ''}`)}
 						style={{
 							display: 'inline-flex',
 							alignItems: 'center',
@@ -1799,7 +1873,7 @@ function SourceChip({ sources }) {
 							background: 'rgba(245,158,11,.08)',
 							border: '1px solid rgba(245,158,11,.25)',
 							borderRadius: 20,
-							fontSize: '0.73rem',
+							fontSize: '.73rem',
 							color: '#d4a847',
 							fontWeight: 500,
 							whiteSpace: 'nowrap',
@@ -1814,14 +1888,13 @@ function SourceChip({ sources }) {
 	);
 }
 
-// ── ThinkingState ─────────────────────────────────────────────────────────────
+// ── Thinking state ────────────────────────────────────────────────────────────
 function ThinkingState() {
 	const [label, setLabel] = useState('AI is thinking');
 	useEffect(() => {
 		const msgs = [
 			'AI is thinking',
 			'Searching documents',
-			'Reranking results',
 			'Composing answer',
 		];
 		let i = 0;
@@ -1834,22 +1907,22 @@ function ThinkingState() {
 	return (
 		<span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
 			<span style={{ display: 'flex', gap: 4 }}>
-				{[0, 1, 2].map((i) => (
+				{[0, 1, 2].map((j) => (
 					<span
-						key={i}
+						key={j}
 						style={{
 							width: 6,
 							height: 6,
 							borderRadius: '50%',
 							background: '#7c6af7',
 							display: 'inline-block',
-							animation: `dotBounce 1.2s ${i * 0.2}s infinite`,
+							animation: `dotBounce 1.2s ${j * 0.2}s infinite`,
 						}}
 					/>
 				))}
 			</span>
 			<span
-				style={{ fontSize: '0.8rem', color: '#7c6af7', fontStyle: 'italic' }}
+				style={{ fontSize: '.8rem', color: '#7c6af7', fontStyle: 'italic' }}
 			>
 				{label}…
 			</span>
@@ -1900,15 +1973,14 @@ function Welcome({ onNew }) {
 			</div>
 			<div
 				style={{
-					fontSize: '0.91rem',
+					fontSize: '.91rem',
 					color: '#8888a0',
 					maxWidth: 340,
 					lineHeight: 1.7,
 					marginBottom: 28,
 				}}
 			>
-				Create a chat, upload your PDFs and ask questions. Each chat keeps its
-				documents separate.
+				Create a chat, upload your PDFs and ask questions across them.
 			</div>
 			<div
 				style={{
@@ -1922,13 +1994,14 @@ function Welcome({ onNew }) {
 				{[
 					'⚡ Hybrid Search',
 					'🔀 AI Reranking',
+					'🖼️ Image OCR',
 					'✏️ Edit Prompts',
 					'✨ Markdown',
-				].map((feat) => (
+				].map((f) => (
 					<span
-						key={feat}
+						key={f}
 						style={{
-							fontSize: '0.78rem',
+							fontSize: '.78rem',
 							color: '#7c6af7',
 							background: 'rgba(124,106,247,.1)',
 							border: '1px solid rgba(124,106,247,.2)',
@@ -1936,7 +2009,7 @@ function Welcome({ onNew }) {
 							padding: '4px 12px',
 						}}
 					>
-						{feat}
+						{f}
 					</span>
 				))}
 			</div>
@@ -1949,9 +2022,10 @@ function Welcome({ onNew }) {
 					background: 'linear-gradient(135deg,#7c6af7,#6d58f0)',
 					color: 'white',
 					fontWeight: 600,
-					fontSize: '0.92rem',
+					fontSize: '.92rem',
 					cursor: 'pointer',
 					boxShadow: '0 4px 18px rgba(124,106,247,.35)',
+					transition: 'transform .15s',
 				}}
 				onMouseEnter={(e) =>
 					(e.currentTarget.style.transform = 'translateY(-1px)')
@@ -1980,7 +2054,7 @@ function DropItem({ icon, label, danger, onClick }) {
 				cursor: 'pointer',
 				width: '100%',
 				color: danger ? '#ef4444' : '#e8e8f0',
-				fontSize: '0.84rem',
+				fontSize: '.84rem',
 				transition: 'background .12s',
 			}}
 			onMouseEnter={(e) =>
@@ -2046,13 +2120,13 @@ function ModalActions({ confirm, onConfirm, onCancel, danger }) {
 					padding: '9px 14px',
 					borderRadius: 9,
 					border: 'none',
+					color: 'white',
+					fontWeight: 600,
+					fontSize: '.84rem',
+					cursor: 'pointer',
 					background: danger
 						? 'linear-gradient(135deg,#dc2626,#b91c1c)'
 						: 'linear-gradient(135deg,#7c6af7,#6d58f0)',
-					color: 'white',
-					fontWeight: 600,
-					fontSize: '0.84rem',
-					cursor: 'pointer',
 				}}
 			>
 				{confirm}
@@ -2067,7 +2141,7 @@ function ModalActions({ confirm, onConfirm, onCancel, danger }) {
 					background: 'transparent',
 					color: '#9999b3',
 					fontWeight: 500,
-					fontSize: '0.84rem',
+					fontSize: '.84rem',
 					cursor: 'pointer',
 				}}
 			>
@@ -2083,7 +2157,7 @@ const mInp = {
 	background: '#1a1a24',
 	border: '1.5px solid #2a2a3a',
 	color: '#e8e8f0',
-	fontSize: '0.9rem',
+	fontSize: '.9rem',
 	outline: 'none',
 	marginBottom: 14,
 	fontFamily: 'Inter,sans-serif',
